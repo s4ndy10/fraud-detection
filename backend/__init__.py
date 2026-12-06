@@ -1,0 +1,1 @@
+"""Local fraud detection prototype."""

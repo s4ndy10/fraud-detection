@@ -1,0 +1,52 @@
+# ROUTING SAMPLE ONLY, not local API config. No credentials or TLS private keys.
+# Prerequisites: TLS1.3 listener/cert, RS256 identity provider, audience/issuer checks,
+# per-route RBAC and schema validation at edge adapter. JWT plugin rejects all
+# requests until real consumers/public-key credentials are provisioned externally.
+# Kong does NOT automatically translate REST to these gRPC contracts. The proposed
+# edge-adapter owns validation, idempotency, request mapping and orchestration.
+_format_version: '3.0'
+_transform: true
+services:
+  - name: design-edge-adapter
+    url: http://edge-adapter.fraud-design.svc.cluster.local:8080
+    connect_timeout: 20
+    read_timeout: 200
+    write_timeout: 100
+    retries: 0
+    routes:
+      - name: submit-transaction
+        paths: ['~/api/v1/transactions$']
+        methods: [POST]
+        protocols: [https]
+        strip_path: false
+      - name: risk-lookup
+        paths: ['~/api/v1/transactions/[^/]+/risk-score$']
+        methods: [GET]
+        protocols: [https]
+        strip_path: false
+      - name: analyst-reads
+        paths: ['~/api/v1/(cases|rules|dashboard/metrics)$']
+        methods: [GET]
+        protocols: [https]
+        strip_path: false
+      - name: case-decision
+        paths: ['~/api/v1/cases/[^/]+/decision$']
+        methods: [PUT]
+        protocols: [https]
+        strip_path: false
+      - name: rule-create
+        paths: ['~/api/v1/rules$']
+        methods: [POST]
+        protocols: [https]
+        strip_path: false
+    plugins:
+      - name: jwt
+        config: {claims_to_verify: [exp], key_claim_name: iss}
+      - name: correlation-id
+        config: {header_name: X-Correlation-ID, generator: uuid, echo_downstream: true}
+      - name: request-size-limiting
+        config: {allowed_payload_size: 1}
+      # Local counters illustrate policy only; distributed production rate limits
+      # require authenticated TLS Redis and atomic shared counters before rollout.
+      - name: rate-limiting
+        config: {minute: 50, limit_by: ip, policy: local, fault_tolerant: false}

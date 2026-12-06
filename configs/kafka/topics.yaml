@@ -1,0 +1,40 @@
+# Design inventory, not a Kafka operator manifest. Provision with reviewed IaC.
+# 24 partitions: 3000 TPS burst / assumed 250 events/s per partition * 2
+# headroom. Benchmark before production; no measured capacity claim.
+status: design-only
+defaults:
+  replication_factor: 3
+  min_insync_replicas: 2
+  cleanup_policy: delete
+  producer: {acks: all, enable_idempotence: true}
+  consumer: {enable_auto_commit: false, isolation_level: read_committed}
+  schema_compatibility: BACKWARD_TRANSITIVE
+  schema_subject_strategy: TopicRecordNameStrategy
+  schema_file: api-specs/fraud.proto
+  # No retry topics on ordered streams: bounded inline retry, then quarantine key.
+  dlq: {suffix: .dlq, partitions: 24, replication_factor: 3, retention_ms: 604800000, max_retries: 3, backoff_ms: [100, 500, 2000]}
+schema_registry:
+  url: https://schema-registry.fraud-design.svc:8081
+  auth: workload-identity-and-mounted-tls
+  auto_register_schemas: false
+  compatibility_gate: CI-before-publish
+topics:
+  - {name: transactions.raw, partitions: 24, retention_ms: 2592000000, key: card_number_hash, message: TransactionEvent, groups: [enrichment-v1]}
+  - {name: transactions.enriched, partitions: 24, retention_ms: 604800000, key: transaction.card_number_hash, message: EnrichedTransactionEvent, groups: [analysis-v1, profile-v1, graph-projector-v1]}
+  - {name: rules.evaluated, partitions: 24, retention_ms: 604800000, key: transaction_id, message: RuleEvaluationResult, groups: [risk-join-v1, rule-analytics-v1]}
+  - {name: anomaly.scored, partitions: 24, retention_ms: 604800000, key: transaction_id, message: AnomalyScore, groups: [risk-join-v1, model-monitor-v1]}
+  - {name: graph.signals, partitions: 24, retention_ms: 604800000, key: transaction_id, message: GraphSignals, groups: [risk-join-v1]}
+  - {name: fraud.decisions, partitions: 24, retention_ms: 2592000000, key: transaction_id, message: RiskDecision, groups: [case-policy-v1, notifications-policy-v1, analytics-v1, audit-decisions-v1]}
+  - {name: fraud.alerts, partitions: 24, retention_ms: 2592000000, key: transaction_id, message: RiskDecision, groups: [case-alerts-v1]}
+  - {name: cases.events, partitions: 12, retention_ms: 2592000000, key: case_id, message: CaseEvent, groups: [case-analytics-v1, labels-v1, audit-cases-v1]}
+  - {name: notifications.outbound, partitions: 12, retention_ms: 604800000, key: customer_id, message: NotificationRequest, groups: [notification-delivery-v1]}
+  - {name: audit.events, partitions: 24, retention_ms: 2592000000, key: chain_id, message: AuditEvent, schema_compatibility: FULL_TRANSITIVE, groups: [audit-worm-sink-v1]}
+dlq_envelope:
+  required: [source_topic, source_partition, source_offset, original_key, event_id, trace_id, error_code, attempts, failed_at, encrypted_payload_reference]
+  replay: operator-approved-after-fix-with-original-event-id
+  ordering: quarantine-affected-key-until-replay-or-explicit-gap-approval
+  access: restricted-operations-role-no-raw-pii-in-error-text
+# Kafka is not immutable storage. Audit sink writes jurisdiction-scoped WORM
+# object storage with retention/legal holds and signed external chain checkpoints.
+# Commit offsets only after inbox+business write or durable DLQ acknowledgement.
+# At-least-once delivery: inbox dedupe and transactional outbox are required.

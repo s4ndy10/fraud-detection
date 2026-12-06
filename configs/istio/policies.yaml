@@ -1,0 +1,92 @@
+# DESIGN ONLY: requires Istio, injected workloads, service accounts and CNI policies.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata: {name: strict, namespace: fraud-design}
+spec: {mtls: {mode: STRICT}}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: {name: default-deny, namespace: fraud-design}
+spec: {}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: {name: ingestion-to-rules, namespace: fraud-design}
+spec:
+  selector: {matchLabels: {app: rule-engine}}
+  action: ALLOW
+  rules:
+    - from: [{source: {principals: [cluster.local/ns/fraud-design/sa/ingestion]}}]
+      to: [{operation: {ports: ['50051'], methods: [POST], paths: [/fraud.v1.RuleEngineService/Evaluate]}}]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: {name: ingestion-to-anomaly, namespace: fraud-design}
+spec:
+  selector: {matchLabels: {app: anomaly-detection}}
+  action: ALLOW
+  rules:
+    - from: [{source: {principals: [cluster.local/ns/fraud-design/sa/ingestion]}}]
+      to: [{operation: {ports: ['50051'], methods: [POST], paths: [/fraud.v1.AnomalyDetectionService/Score]}}]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: {name: metrics-read, namespace: fraud-design}
+spec:
+  action: ALLOW
+  rules:
+    - from: [{source: {principals: [cluster.local/ns/observability/sa/prometheus]}}]
+      to: [{operation: {ports: ['9090'], methods: [GET], paths: [/metrics]}}]
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: rules, namespace: fraud-design}
+spec:
+  host: rule-engine.fraud-design.svc.cluster.local
+  trafficPolicy:
+    tls: {mode: ISTIO_MUTUAL}
+    connectionPool: {tcp: {maxConnections: 100}, http: {http2MaxRequests: 200}}
+    outlierDetection: {consecutive5xxErrors: 5, interval: 5s, baseEjectionTime: 30s, maxEjectionPercent: 50}
+  subsets: [{name: blue, labels: {version: blue}}, {name: green, labels: {version: green}}]
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: rules-blue-green, namespace: fraud-design}
+spec:
+  hosts: [rule-engine.fraud-design.svc.cluster.local]
+  http:
+    - match: [{uri: {exact: /fraud.v1.RuleEngineService/Evaluate}}]
+      timeout: 0.020s
+      retries: {attempts: 0}
+      route:
+        - destination: {host: rule-engine.fraud-design.svc.cluster.local, subset: blue}
+          weight: 100
+        - destination: {host: rule-engine.fraud-design.svc.cluster.local, subset: green}
+          weight: 0
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: anomaly, namespace: fraud-design}
+spec:
+  host: anomaly-detection.fraud-design.svc.cluster.local
+  trafficPolicy:
+    tls: {mode: ISTIO_MUTUAL}
+    connectionPool: {tcp: {maxConnections: 100}, http: {http2MaxRequests: 200}}
+    outlierDetection: {consecutive5xxErrors: 5, interval: 5s, baseEjectionTime: 30s, maxEjectionPercent: 50}
+  subsets: [{name: stable, labels: {version: stable}}, {name: canary, labels: {version: canary}}]
+---
+# Activate 95/5 only after a ready canary Deployment exists (not supplied here).
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: anomaly-canary, namespace: fraud-design}
+spec:
+  hosts: [anomaly-detection.fraud-design.svc.cluster.local]
+  http:
+    - match: [{uri: {exact: /fraud.v1.AnomalyDetectionService/Score}}]
+      timeout: 0.015s
+      retries: {attempts: 0}
+      route:
+        - destination: {host: anomaly-detection.fraud-design.svc.cluster.local, subset: stable}
+          weight: 95
+        - destination: {host: anomaly-detection.fraud-design.svc.cluster.local, subset: canary}
+          weight: 5

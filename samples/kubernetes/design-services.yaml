@@ -1,0 +1,165 @@
+# DESIGN SAMPLES ONLY. Images intentionally cannot resolve. Not the SQLite backend.
+# Implement gRPC services + /healthz /readyz on 9090 before replacing images.
+# Requires Istio sidecar injection, metrics-server, CNI NetworkPolicy enforcement.
+# Rule blue/green and anomaly canary need separate candidate Deployments before switch.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fraud-design
+  labels: {istio-injection: enabled}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: rule-engine, namespace: fraud-design}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: anomaly-detection, namespace: fraud-design}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: detection-settings, namespace: fraud-design}
+data:
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.observability.svc:4317
+  RULESET_VERSION: sample-v1
+  MODEL_VERSION: sample-untrained
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: rule-engine-blue, namespace: fraud-design}
+spec:
+  replicas: 3
+  revisionHistoryLimit: 3
+  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  selector: {matchLabels: {app: rule-engine, version: blue}}
+  template:
+    metadata:
+      labels: {app: rule-engine, version: blue}
+      annotations: {sidecar.istio.io/rewriteAppHTTPProbers: 'true'}
+    spec:
+      serviceAccountName: rule-engine
+      terminationGracePeriodSeconds: 30
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: service
+          image: registry.example.invalid/fraud/rule-engine:IMPLEMENT-ME
+          ports: [{name: grpc, containerPort: 50051}, {name: http-metrics, containerPort: 9090}]
+          envFrom: [{configMapRef: {name: detection-settings}}]
+          resources: {requests: {cpu: 250m, memory: 128Mi}, limits: {cpu: '1', memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          startupProbe: {httpGet: {path: /readyz, port: 9090}, periodSeconds: 2, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /readyz, port: 9090}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 9090}, periodSeconds: 10}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: rule-engine}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: anomaly-detection-stable, namespace: fraud-design}
+spec:
+  replicas: 3
+  revisionHistoryLimit: 3
+  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  selector: {matchLabels: {app: anomaly-detection, version: stable}}
+  template:
+    metadata:
+      labels: {app: anomaly-detection, version: stable}
+      annotations: {sidecar.istio.io/rewriteAppHTTPProbers: 'true'}
+    spec:
+      serviceAccountName: anomaly-detection
+      terminationGracePeriodSeconds: 30
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: service
+          image: registry.example.invalid/fraud/anomaly-detection:IMPLEMENT-ME
+          ports: [{name: grpc, containerPort: 50051}, {name: http-metrics, containerPort: 9090}]
+          envFrom: [{configMapRef: {name: detection-settings}}]
+          resources: {requests: {cpu: 500m, memory: 256Mi}, limits: {cpu: '2', memory: 1Gi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          startupProbe: {httpGet: {path: /readyz, port: 9090}, periodSeconds: 2, failureThreshold: 60}
+          readinessProbe: {httpGet: {path: /readyz, port: 9090}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 9090}, periodSeconds: 10}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: anomaly-detection}}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: rule-engine, namespace: fraud-design}
+spec:
+  type: ClusterIP
+  selector: {app: rule-engine}
+  ports: [{name: grpc, port: 50051, targetPort: grpc}, {name: http-metrics, port: 9090, targetPort: http-metrics}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: anomaly-detection, namespace: fraud-design}
+spec:
+  type: ClusterIP
+  selector: {app: anomaly-detection}
+  ports: [{name: grpc, port: 50051, targetPort: grpc}, {name: http-metrics, port: 9090, targetPort: http-metrics}]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: rule-engine-blue, namespace: fraud-design}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: rule-engine-blue}
+  minReplicas: 3
+  maxReplicas: 12
+  metrics: [{type: Resource, resource: {name: cpu, target: {type: Utilization, averageUtilization: 65}}}]
+  behavior: {scaleDown: {stabilizationWindowSeconds: 300}}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: anomaly-detection-stable, namespace: fraud-design}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: anomaly-detection-stable}
+  minReplicas: 3
+  maxReplicas: 12
+  metrics: [{type: Resource, resource: {name: cpu, target: {type: Utilization, averageUtilization: 65}}}]
+  behavior: {scaleDown: {stabilizationWindowSeconds: 300}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: rule-engine-blue, namespace: fraud-design}
+spec: {minAvailable: 2, selector: {matchLabels: {app: rule-engine, version: blue}}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: anomaly-detection-stable, namespace: fraud-design}
+spec: {minAvailable: 2, selector: {matchLabels: {app: anomaly-detection, version: stable}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: fraud-design}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+---
+# Only these two design services receive ingress from ingestion, not notification.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: detection-paths, namespace: fraud-design}
+spec:
+  podSelector: {matchExpressions: [{key: app, operator: In, values: [rule-engine, anomaly-detection]}]}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: ingestion}}}]
+      ports: [{protocol: TCP, port: 50051}]
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
+          podSelector: {matchLabels: {app: prometheus}}
+      ports: [{protocol: TCP, port: 9090}]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: istio-system}}
+          podSelector: {matchLabels: {app: istiod}}
+      ports: [{protocol: TCP, port: 15012}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
+          podSelector: {matchLabels: {app: otel-collector}}
+      ports: [{protocol: TCP, port: 4317}]
+# No datastore access is assumed: snapshots/models bundled in candidate images.
+# Add reviewed feature-store egress + matching Istio authorization if implemented.
+# Ingestion/Prometheus/collector manifests and matching source egress are prerequisites.

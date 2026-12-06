@@ -1,0 +1,10 @@
+{
+  "uid": "fraud-cases", "title": "Design - Case Management", "schemaVersion": 39, "version": 1,
+  "description": "Design-only analytics projection metrics; gauges must be exported once per logical queue to avoid replica double counting. Never label with analyst or customer identity.",
+  "tags": ["design-only", "fraud"], "refresh": "1m", "time": {"from": "now-24h", "to": "now"},
+  "panels": [
+    {"id": 1, "type": "timeseries", "title": "Open cases by priority", "datasource": {"type": "prometheus", "uid": "prometheus"}, "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8}, "targets": [{"refId": "A", "expr": "max by (priority) (fraud_cases_open)", "legendFormat": "{{priority}}"}]},
+    {"id": 2, "type": "timeseries", "title": "Oldest open case age (SLA 4h)", "datasource": {"type": "prometheus", "uid": "prometheus"}, "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8}, "targets": [{"refId": "A", "expr": "max by (priority) (fraud_case_oldest_age_seconds)", "legendFormat": "{{priority}}"}], "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []}},
+    {"id": 3, "type": "timeseries", "title": "Resolution rate by disposition", "datasource": {"type": "prometheus", "uid": "prometheus"}, "gridPos": {"x": 0, "y": 8, "w": 24, "h": 8}, "targets": [{"refId": "A", "expr": "sum by (disposition) (rate(fraud_case_resolved_total[1h]))", "legendFormat": "{{disposition}}"}], "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []}}
+  ]
+}

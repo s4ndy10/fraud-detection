@@ -1,0 +1,10 @@
+{
+  "uid": "fraud-infrastructure", "title": "Design - Infrastructure", "schemaVersion": 39, "version": 1,
+  "description": "Requires design service exporters, Kafka exporter and kube-state-metrics. Canary version must be retained in service telemetry for comparison.",
+  "tags": ["design-only", "fraud"], "refresh": "30s", "time": {"from": "now-1h", "to": "now"},
+  "panels": [
+    {"id": 1, "type": "timeseries", "title": "Worst partition lag by consumer group", "datasource": {"type": "prometheus", "uid": "prometheus"}, "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8}, "targets": [{"refId": "A", "expr": "max by (consumergroup) (kafka_consumergroup_lag)", "legendFormat": "{{consumergroup}}"}]},
+    {"id": 2, "type": "timeseries", "title": "Available design-service replicas", "datasource": {"type": "prometheus", "uid": "prometheus"}, "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8}, "targets": [{"refId": "A", "expr": "kube_deployment_status_replicas_available{namespace=\"fraud-design\"}", "legendFormat": "{{deployment}}"}]},
+    {"id": 3, "type": "timeseries", "title": "RPC error fraction by version", "datasource": {"type": "prometheus", "uid": "prometheus"}, "gridPos": {"x": 0, "y": 8, "w": 24, "h": 8}, "targets": [{"refId": "A", "expr": "sum by (service,version) (rate(fraud_rpc_requests_total{code=~\"INTERNAL|UNAVAILABLE|DEADLINE_EXCEEDED\"}[5m])) / clamp_min(sum by (service,version) (rate(fraud_rpc_requests_total[5m])), 0.001)", "legendFormat": "{{service}} / {{version}}"}], "fieldConfig": {"defaults": {"unit": "percentunit"}, "overrides": []}}
+  ]
+}

@@ -1,0 +1,119 @@
+# DESIGN-ONLY rules, not imported by backend seeds. Synthetic thresholds, not policy advice.
+# Windows are event-time inclusive of current transaction, deduplicated by transaction_id,
+# per scope key; currency sums use pre-normalized INR minor units. Late data is reconciled.
+# YAML merge shares metadata only; each parsed item is a complete schema-valid rule.
+- &base
+  rule_id: VEL_CARD
+  version: 1
+  author: sample-risk-team
+  effective_date: '2026-01-01T00:00:00Z'
+  severity: high
+  description: More than five card transactions in ten minutes
+  category: velocity
+  scope: cardholder
+  max_evaluation_time_ms: 2
+  condition: {field: transaction.id, operator: gt, value: 5, temporal_window: {aggregate: count, duration_seconds: 600}}
+  actions: [{type: flag}]
+- <<: *base
+  rule_id: VEL_MERCHANTS
+  description: Merchant hopping within an hour
+  condition: {field: transaction.merchant_id, operator: gt, value: 4, temporal_window: {aggregate: distinct_count, duration_seconds: 3600}}
+- <<: *base
+  rule_id: VEL_SPEND
+  description: Daily cumulative spend above INR 200000
+  condition: {field: features.amount_inr_minor, operator: gt, value: 20000000, temporal_window: {aggregate: sum, duration_seconds: 86400}}
+- <<: *base
+  rule_id: VEL_DEVICE
+  scope: device
+  description: Many customers sharing one device in ten minutes
+  condition: {field: transaction.customer_id, operator: gt, value: 6, temporal_window: {aggregate: distinct_count, duration_seconds: 600}}
+- <<: *base
+  rule_id: VEL_TERMINAL
+  scope: terminal
+  description: Terminal burst needing investigation, not automatic blocking
+  condition: {field: transaction.id, operator: gt, value: 100, temporal_window: {aggregate: count, duration_seconds: 60}}
+- <<: *base
+  rule_id: AMT_DOMESTIC
+  category: amount
+  description: Domestic transaction above INR 500000
+  condition: {AND: [{field: features.is_domestic, operator: eq, value: true}, {field: features.amount_inr_minor, operator: gt, value: 50000000}]}
+  actions: [{type: step_up_auth, method: passkey}]
+- <<: *base
+  rule_id: AMT_INTERNATIONAL
+  category: amount
+  description: International transaction above INR 100000
+  condition: {AND: [{NOT: {field: features.is_domestic, operator: eq, value: true}}, {field: features.amount_inr_minor, operator: gt, value: 10000000}]}
+- <<: *base
+  rule_id: AMT_DEVIATION
+  category: amount
+  description: Amount exceeds five historical standard deviations with sufficient history
+  condition: {AND: [{field: features.history_count, operator: gte, value: 30}, {field: features.amount_zscore, operator: gt, value: 5}]}
+  actions: [{type: score_adjust, delta: 200}]
+- <<: *base
+  rule_id: GEO_TRAVEL
+  category: geographic
+  description: Physically implausible travel after location-quality check
+  condition: {AND: [{field: features.geo_confidence, operator: gte, value: 0.9}, {field: features.travel_speed_kmh, operator: gt, value: 1000}]}
+- <<: *base
+  rule_id: GEO_ATM_COUNTRIES
+  category: geographic
+  severity: critical
+  description: Cosmos-style ATM activity across three countries in one hour
+  condition: {AND: [{field: transaction.channel, operator: eq, value: ATM}, {field: features.atm_country, operator: gt, value: 2, temporal_window: {aggregate: distinct_count, duration_seconds: 3600}}]}
+  actions: [{type: flag}, {type: notify, channel: push, template: unusual-atm}]
+- <<: *base
+  rule_id: GEO_REFERENCE_RISK
+  category: geographic
+  description: High country risk combined with unseen geography
+  condition: {AND: [{field: reference.country_risk, operator: gte, value: 80}, {field: features.country_seen, operator: eq, value: false}]}
+- <<: *base
+  rule_id: MCC_GAMBLING
+  category: mcc
+  description: First gambling-category payment
+  condition: {AND: [{field: transaction.mcc, operator: eq, value: '7995'}, {field: features.mcc_seen, operator: eq, value: false}]}
+- <<: *base
+  rule_id: MCC_CASH
+  category: mcc
+  description: Unusual quasi-cash or cryptocurrency purchase
+  condition: {AND: [{field: transaction.mcc, operator: in, value: ['6050', '6051']}, {field: features.amount_zscore, operator: gt, value: 3}]}
+- <<: *base
+  rule_id: MCC_WIRE
+  category: mcc
+  description: Wire-transfer merchant with recently opened account
+  condition: {AND: [{field: transaction.mcc, operator: eq, value: '4829'}, {field: features.account_age_days, operator: lt, value: 7}]}
+- <<: *base
+  rule_id: WATCH_CARD
+  category: watchlist
+  severity: critical
+  description: Confirmed compromised card on current reference snapshot
+  condition: {field: reference.card_compromised, operator: eq, value: true}
+  actions: [{type: block}]
+- <<: *base
+  rule_id: WATCH_MERCHANT
+  category: watchlist
+  scope: merchant
+  description: Merchant watchlist match requires review
+  condition: {field: reference.merchant_watchlisted, operator: eq, value: true}
+- <<: *base
+  rule_id: BEHAVIOUR_HOUR
+  category: behavioural
+  description: Unusual local hour on a new device
+  condition: {AND: [{field: features.unusual_hour, operator: eq, value: true}, {field: features.device_seen, operator: eq, value: false}]}
+- <<: *base
+  rule_id: BEHAVIOUR_CHANNEL
+  category: behavioural
+  description: POS-centric customer suddenly using ecommerce
+  condition: {AND: [{field: transaction.channel, operator: eq, value: ECOM}, {field: features.historical_pos_ratio, operator: gt, value: 0.95}, {field: features.history_count, operator: gte, value: 30}]}
+- <<: *base
+  rule_id: DEVICE_ROOTED
+  category: device_network
+  scope: device
+  description: Rooted device plus recent SIM swap
+  condition: {AND: [{field: features.device_rooted, operator: eq, value: true}, {field: features.sim_swap_age_hours, operator: between, value: [0, 24]}]}
+  actions: [{type: step_up_auth, method: passkey}]
+- <<: *base
+  rule_id: NETWORK_PROXY
+  category: device_network
+  scope: network
+  description: Botnet or anonymizing network on an unfamiliar device
+  condition: {AND: [{OR: [{field: reference.ip_botnet, operator: eq, value: true}, {field: features.is_tor, operator: eq, value: true}]}, {NOT: {field: features.device_seen, operator: eq, value: true}}]}

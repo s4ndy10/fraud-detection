@@ -1,0 +1,34 @@
+# Design sample for opentelemetry-collector-contrib. Requires cert mounts and a
+# trace backend; not used by the local application. SDKs use W3C tracecontext.
+# SDK must omit payment bodies, tokens, PAN, CVV, OTP and contact information.
+# Trace sampling is not audit retention. Audit events take a separate durable path.
+receivers:
+  otlp:
+    protocols:
+      grpc: {endpoint: '0.0.0.0:4317'}
+# Receiver is plaintext only behind STRICT mesh mTLS + NetworkPolicy. Never expose.
+processors:
+  memory_limiter: {check_interval: 1s, limit_mib: 256, spike_limit_mib: 64}
+  attributes/redact:
+    actions:
+      - {key: http.request.body, action: delete}
+      - {key: http.request.header.authorization, action: delete}
+      - {key: card_number, action: delete}
+      - {key: customer.email, action: delete}
+  probabilistic_sampler: {sampling_percentage: 10}
+  batch: {timeout: 1s, send_batch_size: 512}
+exporters:
+  otlp/traces:
+    endpoint: trace-store.observability.svc:4317
+    tls:
+      ca_file: /var/run/telemetry/ca.crt
+      cert_file: /var/run/telemetry/tls.crt
+      key_file: /var/run/telemetry/tls.key
+    sending_queue: {enabled: true, queue_size: 2048}
+    retry_on_failure: {enabled: true, initial_interval: 1s, max_interval: 10s, max_elapsed_time: 60s}
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/redact, probabilistic_sampler, batch]
+      exporters: [otlp/traces]

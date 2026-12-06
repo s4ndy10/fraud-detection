@@ -1,0 +1,18 @@
+# Local single-process prototype, not the production microservices topology.
+services:
+  shieldpay:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      FRAUD_DB_PATH: /data/fraud.db
+      FRAUD_API_KEY: ${FRAUD_API_KEY:-}
+    volumes:
+      - fraud-data:/data
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+volumes:
+  fraud-data:

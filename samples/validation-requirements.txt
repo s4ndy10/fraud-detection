@@ -1,0 +1,4 @@
+# Optional local tooling; installed explicitly in the CI contracts job.
+PyYAML>=6.0,<7
+jsonschema[format]>=4.23,<5
+grpcio-tools>=1.68,<2

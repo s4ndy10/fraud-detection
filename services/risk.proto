@@ -1,0 +1,21 @@
+syntax = "proto3";
+package shieldpay.risk.v1;
+
+// JSON fields preserve the existing versioned rule/transaction structures
+// during extraction. Dedicated protobuf domain messages are a later evolution.
+service RiskScoring {
+  rpc Score(ScoreRequest) returns (ScoreResponse);
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+message HealthRequest {}
+message HealthResponse { bool ready = 1; }
+message ScoreRequest {
+  string transaction_json = 1;
+  string history_json = 2;
+  repeated string device_cards = 3;
+  uint32 fraud_neighbors = 4;
+  string rules_json = 5;
+}
+message ScoreResponse {
+  string decision_json = 1;
+}

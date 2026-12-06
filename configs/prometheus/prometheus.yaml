@@ -1,0 +1,24 @@
+# Design metrics, NOT claims that the local backend emits these series.
+# Run Prometheus with injected sidecar/serviceAccount prometheus in observability;
+# strict mTLS then works transparently. Targets are pod endpoints (avoid Service
+# load-balancing which would mix counters between replicas).
+global: {scrape_interval: 15s, evaluation_interval: 15s}
+rule_files: [alerts.yaml]
+scrape_configs:
+  - job_name: detection
+    kubernetes_sd_configs: [{role: pod, namespaces: {names: [fraud-design]}}]
+    relabel_configs:
+      - {source_labels: [__meta_kubernetes_pod_label_app], regex: 'rule-engine|anomaly-detection', action: keep}
+      - {source_labels: [__meta_kubernetes_pod_container_port_name], regex: http-metrics, action: keep}
+      - {source_labels: [__meta_kubernetes_pod_label_app], target_label: service}
+      - {source_labels: [__meta_kubernetes_pod_label_version], target_label: version}
+  - job_name: ingestion
+    static_configs: [{targets: ['ingestion.fraud-design.svc:9090']}]
+  - job_name: analytics
+    static_configs: [{targets: ['analytics.fraud-design.svc:9090']}]
+  - job_name: kafka
+    static_configs: [{targets: ['kafka-exporter.observability.svc:9308']}]
+  - job_name: kube-state
+    static_configs: [{targets: ['kube-state-metrics.observability.svc:8080']}]
+# Production: use endpoint discovery for every replicated service, bind RBAC for
+# discovery, and supply Alertmanager integration + actual receiver secrets externally.

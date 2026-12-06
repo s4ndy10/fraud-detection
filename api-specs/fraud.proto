@@ -1,0 +1,194 @@
+syntax = "proto3";
+package fraud.v1;
+
+// PRODUCTION DESIGN CONTRACT ONLY. The local backend implements HTTP, not gRPC.
+// Evolution: additive optional fields; never reuse removed tags (reserve them).
+// Registry subjects use TopicRecordNameStrategy, BACKWARD_TRANSITIVE except audit
+// FULL_TRANSITIVE. Application validation remains mandatory (proto3 has defaults).
+// Propagate W3C traceparent over gRPC metadata and Kafka headers; no PAN/CVV/OTP.
+message EventMeta {
+  string event_id = 1; // UUID, consumer inbox deduplication key.
+  string trace_id = 2;
+  int64 occurred_at_unix_ms = 3;
+  uint32 schema_version = 4;
+  string producer = 5;
+  string jurisdiction = 6;
+}
+message TransactionEvent {
+  EventMeta meta = 1;
+  string transaction_id = 2;
+  string card_number_hash = 3; // Keyed token/HMAC, never unsalted PAN hash.
+  string customer_id = 4;
+  int64 amount_minor = 5; // Positive integer; ISO currency exponent applies.
+  string currency = 6;
+  string merchant_id = 7;
+  string mcc = 8;
+  string channel = 9; // POS, ECOM, ATM, UPI, SWIFT.
+  string country = 10;
+  string device_token = 11;
+}
+message EnrichedTransactionEvent {
+  EventMeta meta = 1;
+  TransactionEvent transaction = 2;
+  FeatureSnapshot features = 3;
+  uint64 profile_version = 4;
+  bool enrichment_degraded = 5;
+}
+message RuleEvaluationResult {
+  EventMeta meta = 1;
+  string transaction_id = 2;
+  string ruleset_version = 3;
+  repeated RuleMatch matches = 4;
+  uint32 score = 5; // 0..1000; zero is valid only if complete=true.
+  bool complete = 6;
+}
+message RuleMatch {
+  string rule_id = 1;
+  uint32 version = 2;
+  bool triggered = 3;
+  string reason_code = 4;
+  map<string, string> matched_values = 5; // Allowlisted non-PII values only.
+}
+message AnomalyScore {
+  EventMeta meta = 1;
+  string transaction_id = 2;
+  string model_version = 3;
+  double probability = 4; // Finite 0..1, calibrated on held-out data.
+  map<string, double> feature_contributions = 5; // Top five, model-specific units.
+  bool complete = 6;
+}
+message GraphSignals {
+  EventMeta meta = 1;
+  string transaction_id = 2;
+  uint32 score = 3;
+  optional uint32 hops_to_known_fraud = 4; // Absent != zero hops.
+  repeated string reason_codes = 5;
+  int64 snapshot_at_unix_ms = 6; // Reject for synchronous scoring if age >5s.
+  bool complete = 7;
+}
+enum DecisionAction {
+  DECISION_ACTION_UNSPECIFIED = 0;
+  APPROVE = 1;
+  STEP_UP = 2;
+  REVIEW = 3;
+  DECLINE = 4;
+}
+message RiskDecision {
+  EventMeta meta = 1;
+  string transaction_id = 2;
+  string decision_id = 3;
+  uint32 score = 4; // 0..199 approve, 200..599 step-up, 600..799 review, >=800 decline.
+  DecisionAction action = 5;
+  string policy_version = 6;
+  map<string, double> weighted_contributions = 7;
+  repeated string reason_codes = 8;
+  repeated string degraded_engines = 9; // Missing signals must never imply safe.
+}
+message CaseEvent {
+  EventMeta meta = 1;
+  string case_id = 2;
+  string transaction_id = 3;
+  string status = 4;
+  string assignee_id = 5;
+  uint64 aggregate_version = 6;
+  string disposition = 7;
+}
+message NotificationRequest {
+  EventMeta meta = 1;
+  string notification_id = 2;
+  string customer_id = 3; // Resolve contact details in notification boundary.
+  string channel = 4;
+  string template_id = 5;
+  string locale = 6;
+  string decision_id = 7;
+}
+message AuditEvent {
+  EventMeta meta = 1;
+  string event_type = 2;
+  string actor_id = 3;
+  string actor_role = 4;
+  string resource_type = 5;
+  string resource_id = 6;
+  string action = 7;
+  bytes before_state_canonical_json = 8; // Redacted, RFC8785 canonical bytes.
+  bytes after_state_canonical_json = 9;
+  string justification = 10;
+  bytes hash = 11; // SHA256(previous_hash || canonical payload excluding hashes).
+  bytes previous_hash = 12; // Chain per jurisdiction/shard, externally anchored.
+  string chain_id = 13;
+  uint64 sequence = 14;
+}
+message FeatureSnapshot {
+  string customer_id = 1;
+  map<string, double> numeric = 2;
+  map<string, string> categorical = 3;
+  int64 as_of_unix_ms = 4;
+  string feature_set_version = 5;
+  repeated string missing_features = 6;
+}
+message EvaluateRequest { EnrichedTransactionEvent input = 1; string ruleset_version = 2; }
+message ScoreRequest { EnrichedTransactionEvent input = 1; string model_version = 2; }
+message AnalyseRelationshipsRequest {
+  string transaction_id = 1;
+  string card_number_hash = 2;
+  uint32 max_hops = 3; // Server enforces 1..3, max 1000 visited nodes.
+}
+message ComputeScoreRequest {
+  string transaction_id = 1;
+  RuleEvaluationResult rules = 2;
+  AnomalyScore anomaly = 3;
+  GraphSignals graph = 4;
+  string policy_version = 5;
+  string idempotency_key = 6; // Same key + changed inputs => ALREADY_EXISTS.
+  string channel = 7;
+  string market = 8;
+}
+message GetProfileRequest { string customer_id = 1; }
+message CustomerProfile {
+  string customer_id = 1;
+  uint64 version = 2;
+  int64 as_of_unix_ms = 3;
+  repeated string known_device_tokens = 4;
+  repeated string usual_countries = 5;
+  FeatureSnapshot features = 6;
+}
+message UpdateProfileRequest {
+  CustomerProfile profile = 1;
+  uint64 expected_version = 2;
+  string idempotency_key = 3;
+}
+message GetFeaturesRequest { string customer_id = 1; repeated string names = 2; uint32 max_age_ms = 3; }
+
+// Common status codes: INVALID_ARGUMENT, UNAUTHENTICATED, PERMISSION_DENIED,
+// RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED, UNAVAILABLE. Never retry validation/auth.
+// Deadlines are TOTAL wall-clock budgets, propagated as min(parent remaining, RPC).
+// No transparent mesh retries. Read-only retries below belong to client only;
+// at most one UNAVAILABLE retry with full jitter 0..2ms, only if budget remains.
+service RuleEngineService {
+  // 20ms total; zero retries on critical path. Incomplete => conservative fallback.
+  rpc Evaluate(EvaluateRequest) returns (RuleEvaluationResult);
+}
+service AnomalyDetectionService {
+  // 15ms total (inference p99 target <10ms); zero retries, version pinned per request.
+  rpc Score(ScoreRequest) returns (AnomalyScore);
+}
+service GraphAnalysisService {
+  // 40ms total; zero retries, bounded traversal; stale/unavailable => degraded signal.
+  rpc AnalyseRelationships(AnalyseRelationshipsRequest) returns (GraphSignals);
+}
+service RiskScoringService {
+  // 10ms total; zero automatic retries. Persist decision+outbox atomically.
+  // Explicit caller replay uses same idempotency key; never duplicate decisions.
+  rpc ComputeScore(ComputeScoreRequest) returns (RiskDecision);
+}
+service CustomerProfileService {
+  // 10ms total; one budget-aware read retry; NOT_FOUND => explicit cold-start profile.
+  rpc GetProfile(GetProfileRequest) returns (CustomerProfile);
+  // 50ms off critical path; zero retries; ABORTED on expected_version conflict.
+  // Caller may reconcile then replay idempotently, not blindly overwrite.
+  rpc UpdateProfile(UpdateProfileRequest) returns (CustomerProfile);
+}
+service FeatureStoreService {
+  // 5ms total; one budget-aware read retry; NOT_FOUND/FAILED_PRECONDITION for stale.
+  rpc GetFeatures(GetFeaturesRequest) returns (FeatureSnapshot);
+}

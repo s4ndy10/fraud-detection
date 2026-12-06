@@ -1,0 +1,21 @@
+# Free demo: SQLite data is ephemeral and resets on sleep/restart/redeploy.
+# To preserve data between restarts on free tier, use an environment variable
+# or consider a paid plan for persistent storage.
+services:
+  - type: web
+    name: shieldpay-fraud
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: FRAUD_DB_PATH
+        value: /data/fraud.db
+      - key: FRAUD_API_KEY
+        generateValue: true
+      - key: PYTHONUNBUFFERED
+        value: "1"
+    # Auto-rollback on failed deploy
+    rollbackOnFailure: true

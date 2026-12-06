@@ -1,0 +1,10 @@
+{
+  "uid": "fraud-transactions", "title": "Design - Transaction Processing", "schemaVersion": 39, "version": 1,
+  "description": "Design metrics, not wired to the local backend. Provision a Prometheus datasource with uid prometheus. Durations are seconds; no transaction identifiers in labels.",
+  "tags": ["design-only", "fraud"], "refresh": "30s", "time": {"from": "now-1h", "to": "now"},
+  "panels": [
+    {"id": 1, "type": "timeseries", "title": "Decision throughput by action", "datasource": {"type": "prometheus", "uid": "prometheus"}, "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8}, "targets": [{"refId": "A", "expr": "sum by (action) (rate(fraud_decisions_total[5m]))", "legendFormat": "{{action}}"}], "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []}},
+    {"id": 2, "type": "timeseries", "title": "End-to-end p99 (target <200ms)", "datasource": {"type": "prometheus", "uid": "prometheus"}, "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8}, "targets": [{"refId": "A", "expr": "fraud:pipeline_p99_seconds:5m"}], "fieldConfig": {"defaults": {"unit": "s", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 0.2}]}}, "overrides": []}},
+    {"id": 3, "type": "timeseries", "title": "Degraded decisions per second", "datasource": {"type": "prometheus", "uid": "prometheus"}, "gridPos": {"x": 0, "y": 8, "w": 24, "h": 8}, "targets": [{"refId": "A", "expr": "sum by (engine) (rate(fraud_fallback_total[5m]))", "legendFormat": "{{engine}}"}], "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []}}
+  ]
+}

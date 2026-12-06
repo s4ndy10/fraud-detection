@@ -1,0 +1,11 @@
+{
+  "uid": "fraud-detection", "title": "Design - Fraud Detection", "schemaVersion": 39, "version": 1,
+  "description": "Design-only mature cohort metrics. Recall and false-positive rate require independent labels, including approved transactions; operational flags are not ground truth. No-data is not zero risk.",
+  "tags": ["design-only", "fraud"], "refresh": "1m", "time": {"from": "now-7d", "to": "now"},
+  "panels": [
+    {"id": 1, "type": "stat", "title": "30-day mature cohort recall", "datasource": {"type": "prometheus", "uid": "prometheus"}, "gridPos": {"x": 0, "y": 0, "w": 8, "h": 6}, "targets": [{"refId": "A", "expr": "fraud:detection_ratio:30d", "instant": true}], "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}},
+    {"id": 2, "type": "stat", "title": "30-day false-positive rate (target <0.5%)", "datasource": {"type": "prometheus", "uid": "prometheus"}, "gridPos": {"x": 8, "y": 0, "w": 8, "h": 6}, "targets": [{"refId": "A", "expr": "fraud:false_positive_ratio:30d", "instant": true}], "fieldConfig": {"defaults": {"unit": "percentunit"}, "overrides": []}},
+    {"id": 3, "type": "stat", "title": "Adjudicated fraud cohort size", "datasource": {"type": "prometheus", "uid": "prometheus"}, "gridPos": {"x": 16, "y": 0, "w": 8, "h": 6}, "targets": [{"refId": "A", "expr": "sum(increase(fraud_labels_total{outcome=~\"tp|fn\"}[30d]))", "instant": true}]},
+    {"id": 4, "type": "timeseries", "title": "Feature drift PSI by model (review >0.25)", "datasource": {"type": "prometheus", "uid": "prometheus"}, "gridPos": {"x": 0, "y": 6, "w": 24, "h": 8}, "targets": [{"refId": "A", "expr": "fraud_model_feature_psi", "legendFormat": "{{model_version}} / {{feature}}"}]}
+  ]
+}

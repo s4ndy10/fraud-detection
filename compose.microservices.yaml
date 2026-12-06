@@ -1,0 +1,129 @@
+# Stage 1: decision API + its outbox relay, graph API/worker, Kafka and Neo4j.
+services:
+  ingestion:
+    build: .
+    ports: ["127.0.0.1:8001:8000"]
+    command: ["uvicorn", "services.ingestion:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      INGESTION_DB_PATH: /data/receipts.db
+      DECISION_SERVICE_URL: http://decision-api:8000
+      FRAUD_API_KEY: ${FRAUD_API_KEY:-}
+    volumes: ["ingestion-data:/data"]
+    restart: unless-stopped
+
+  decision-api:
+    build: .
+    environment:
+      FRAUD_DB_PATH: /data/fraud.db
+      FRAUD_API_KEY: ${FRAUD_API_KEY:-}
+      GRAPH_SERVICE_URL: http://graph-api:8000
+      GRAPH_API_KEY: ${GRAPH_API_KEY:?Set GRAPH_API_KEY}
+      RISK_SERVICE_TARGET: risk-scoring:50051
+      RISK_API_KEY: ${GRAPH_API_KEY:?Set GRAPH_API_KEY}
+    volumes: ["decision-data:/data"]
+    depends_on:
+      risk-scoring: {condition: service_healthy}
+    restart: unless-stopped
+
+  risk-scoring:
+    build: .
+    command: ["python", "-m", "services.risk"]
+    environment:
+      RISK_API_KEY: ${GRAPH_API_KEY:?Set GRAPH_API_KEY}
+    healthcheck:
+      test: ["CMD", "python", "-m", "services.risk", "--healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  outbox-relay:
+    build: .
+    command: ["python", "-m", "services.outbox"]
+    healthcheck:
+      disable: true
+    environment:
+      FRAUD_DB_PATH: /data/fraud.db
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    volumes: ["decision-data:/data"]
+    depends_on:
+      kafka-init: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes: ["kafka-data:/var/lib/kafka/data"]
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+    restart: unless-stopped
+
+  kafka-init:
+    image: apache/kafka:3.9.1
+    depends_on:
+      kafka: {condition: service_healthy}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for topic in shieldpay.transaction.scored.v1 shieldpay.graph.dead-letter.v1; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic "$$topic" --partitions 3 --replication-factor 1
+        done
+
+  neo4j:
+    image: neo4j:5.26-community
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD}
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+    volumes: ["graph-data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:7474 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  graph-api:
+    build: .
+    command: ["uvicorn", "services.graph:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment: &graph-env
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD}
+      GRAPH_API_KEY: ${GRAPH_API_KEY:?Set GRAPH_API_KEY}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    depends_on:
+      neo4j: {condition: service_healthy}
+    restart: unless-stopped
+
+  graph-worker:
+    build: .
+    command: ["python", "-m", "services.graph"]
+    environment: *graph-env
+    healthcheck:
+      disable: true
+    depends_on:
+      neo4j: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+volumes:
+  ingestion-data:
+  decision-data:
+  kafka-data:
+  graph-data:

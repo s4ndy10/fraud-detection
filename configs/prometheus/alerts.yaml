@@ -1,0 +1,62 @@
+# Design metric vocabulary shared with Grafana. All ratios are 0..1, durations seconds.
+# fraud_labels_total{outcome=tp|fp|tn|fn}: only mature, independently adjudicated cohorts.
+# No card/customer/transaction IDs in metric labels. Labels must be bounded.
+groups:
+  - name: fraud-slo
+    rules:
+      - record: fraud:pipeline_p99_seconds:5m
+        expr: histogram_quantile(0.99, sum by (le) (rate(fraud_pipeline_duration_seconds_bucket[5m])))
+      - record: fraud:detection_ratio:30d
+        expr: sum(increase(fraud_labels_total{outcome="tp"}[30d])) / clamp_min(sum(increase(fraud_labels_total{outcome=~"tp|fn"}[30d])), 1)
+      - record: fraud:false_positive_ratio:30d
+        expr: sum(increase(fraud_labels_total{outcome="fp"}[30d])) / clamp_min(sum(increase(fraud_labels_total{outcome=~"fp|tn"}[30d])), 1)
+      - alert: PipelineUnavailable
+        expr: sum(up{job="ingestion"}) == 0 or absent(up{job="ingestion"})
+        for: 1m
+        labels: {severity: P1, team: platform}
+        annotations:
+          summary: No ingestion scrape targets are reachable
+          diagnosis: Check gateway probes and ingestion endpoints before declaring transaction outage.
+          remediation: Roll back last rollout; use approved regional failover if confirmed unavailable.
+          escalation: Page platform on-call now; incident commander after 5 minutes.
+      - alert: PipelineLatency
+        expr: fraud:pipeline_p99_seconds:5m > 0.2
+        for: 5m
+        labels: {severity: P2, team: platform}
+        annotations:
+          summary: Pipeline p99 exceeds 200ms
+          diagnosis: Inspect distributed trace critical path, queue depth and dependency saturation.
+          remediation: Stop canary, shed excess load and apply documented degraded scoring policy.
+          escalation: Notify platform channel; page after 30 minutes.
+      - alert: KafkaConsumerLag
+        expr: max by (consumergroup, topic, partition) (kafka_consumergroup_lag) > 10000
+        for: 5m
+        labels: {severity: P2, team: platform}
+        annotations:
+          summary: Consumer partition backlog exceeds 10000
+          diagnosis: Inspect poison records, rebalances and downstream write latency.
+          remediation: Repair consumer then scale within partition count; never skip audit offsets.
+          escalation: Notify stream owner; page after 30 minutes.
+      - alert: LowDetectionRate
+        expr: fraud:detection_ratio:30d < 0.8 and sum(increase(fraud_labels_total{outcome=~"tp|fn"}[30d])) >= 100
+        for: 1h
+        labels: {severity: P1, team: risk}
+        annotations:
+          summary: Mature-cohort recall below 80 percent with at least 100 fraud labels
+          diagnosis: Check label completeness, cohort mix and model/rule rollout history.
+          remediation: Freeze promotion; risk owner reviews rollback and conservative thresholds.
+          escalation: Page risk on-call; escalate to incident commander after 5 minutes.
+      - alert: ModelDrift
+        expr: fraud_model_feature_psi > 0.25
+        for: 1h
+        labels: {severity: P3, team: risk}
+        annotations: {summary: Feature PSI above 0.25; investigate data quality before retraining}
+      - alert: ServiceErrorRate
+        expr: sum by (service) (rate(fraud_rpc_requests_total{code=~"INTERNAL|UNAVAILABLE|DEADLINE_EXCEEDED"}[5m])) / clamp_min(sum by (service) (rate(fraud_rpc_requests_total[5m])), 0.001) > 0.01
+        for: 5m
+        labels: {severity: P2, team: platform}
+        annotations:
+          summary: Service gRPC error ratio above one percent
+          diagnosis: Compare error codes by version and check dependency health.
+          remediation: Halt candidate rollout and restore last known good image or dependency.
+          escalation: Notify service owner; page after 30 minutes.
