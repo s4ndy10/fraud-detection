@@ -1,0 +1,13 @@
+{
+  "id": "step",
+  "card_token": "nameOrig",
+  "amount": "amount",
+  "currency": "USD",
+  "merchant_id": "nameDest",
+  "mcc": "type",
+  "channel": "type",
+  "country": "isFraud",
+  "device_id": "nameOrig",
+  "timestamp": "step",
+  "is_fraud": "isFraud"
+}

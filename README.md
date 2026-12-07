@@ -137,4 +137,72 @@ python3 -m venv .venv
 .venv/bin/python -m uvicorn backend.app:app --host 0.0.0.0 --port 8000
 ```
 
-Read the architecture package for production hardening and outstanding deliverables. Deployment samples need real image names, credentials, infrastructure, and independent validation before use. The source assignment requires substantial personal review, modification, and understanding of AI-assisted material before assessment submission. No daily commit history has been fabricated; no repository has been published or transferred.
+## Loading Real Fraud Detection Datasets
+
+Several popular public datasets can be loaded into this system:
+
+### IEEE-CIS Fraud Detection (Kaggle)
+
+The most popular real-world dataset with rich transaction features.
+
+```sh
+# Download from: https://www.kaggle.com/c/ieee-fraud-detection/data
+# Expected files: train_transaction.csv, train_identity.csv
+
+.venv/bin/python scripts/load_ieee_cis.py \
+  data/train_transaction.csv \
+  data/train_identity.csv \
+  10000 \  # optional: limit rows
+  backend/data/fraud.db
+```
+
+### PaySim Synthetic Dataset (Kaggle)
+
+A realistic synthetic mobile money dataset.
+
+```sh
+# Download from: https://www.kaggle.com/datasets/ealaxi/paysim1
+# Expected file: PS_20174392719_1491204439457_log.csv
+
+.venv/bin/python scripts/load_paysim.py \
+  data/PS_20174392719_1491204439457_log.csv \
+  10000 \
+  backend/data/fraud.db
+```
+
+### Generic CSV Loader
+
+For any custom dataset:
+
+```sh
+# Generate sample column mapping
+.venv/bin/python scripts/load_csv.py --sample-mapping
+
+# Load your dataset
+.venv/bin/python scripts/load_csv.py \
+  data/transactions.csv \
+  --mapping configs/dataset_mappings/custom.json \
+  --limit 10000
+```
+
+### Column Mapping Format
+
+```json
+{
+  "id": "transaction_id or TransactionID",
+  "card_token": "card_id or card1",
+  "amount": "amount or TransactionAmt",
+  "currency": "USD or EUR (converted to INR)",
+  "merchant_id": "merchant_id or ProductCD",
+  "mcc": "mcc or type",
+  "channel": "channel or type (POS,ECOM,ATM,UPI)",
+  "country": "country or P_emaildomain",
+  "device_id": "device_id or device_token",
+  "timestamp": "timestamp or TransactionDT",
+  "is_fraud": "isFraud (optional, for labels)"
+}
+```
+
+## Limitations
+
+The IEEE-CIS dataset has USD amounts and US-centric geography. The loader converts amounts to INR (1 USD = 83 INR) and maps non-IN countries. Real fraud detection would require actual currency normalization and region-specific rules.

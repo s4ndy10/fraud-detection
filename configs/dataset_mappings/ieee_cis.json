@@ -1,0 +1,13 @@
+{
+  "id": "TransactionID",
+  "card_token": "card1",
+  "amount": "TransactionAmt",
+  "currency": "USD",
+  "merchant_id": "ProductCD",
+  "mcc": "ProductCD",
+  "channel": "card4",
+  "country": "P_emaildomain",
+  "device_id": "DeviceInfo",
+  "timestamp": "TransactionDT",
+  "is_fraud": "isFraud"
+}

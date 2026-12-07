@@ -1,0 +1,13 @@
+{
+  "id": "id",
+  "card_token": "card_token",
+  "amount": "amount",
+  "currency": "currency",
+  "merchant_id": "merchant_id",
+  "mcc": "mcc",
+  "channel": "channel",
+  "country": "country",
+  "device_id": "device_id",
+  "timestamp": "timestamp",
+  "is_fraud": "is_fraud"
+}
