@@ -131,4 +131,5 @@ class CaseDecision(StrictModel):
 
 
 class SimulationInput(StrictModel):
-    scenario: Literal["normal", "velocity", "high_value", "fraud_ring"]
+    scenario: Literal["normal", "velocity", "high_value", "fraud_ring", "dataset"] = "dataset"
+    count: int = Field(default=25, ge=1, le=25)

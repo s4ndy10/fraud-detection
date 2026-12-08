@@ -84,14 +84,15 @@ async function api(path, options = {}) {
   if (state.key) headers["X-API-Key"] = state.key;
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   try {
-    const response = await fetch(`/api/v1${path}`, { ...options, headers, signal: controller.signal, body: options.body === undefined ? undefined : JSON.stringify(options.body) });
+    const base = state.key ? "/api/v1" : "/demo/api/v1";
+    const response = await fetch(`${base}${path}`, { ...options, headers, signal: controller.signal, body: options.body === undefined ? undefined : JSON.stringify(options.body) });
     const contentType = response.headers.get("content-type") || "";
     const data = contentType.includes("json") ? await response.json() : null;
     if (!response.ok) {
       let detail = data?.detail || data?.message;
       if (Array.isArray(detail)) detail = detail.map(item => `${(item.loc || []).join(".")}: ${item.msg}`).join("; ");
       if (typeof detail === "object") detail = JSON.stringify(detail);
-      if (response.status === 401 || response.status === 403) throw new Error("API access denied. Set a valid local API key in connection settings.");
+      if (response.status === 401 || response.status === 403) throw new Error("Customer submissions require a valid API key in connection settings. Clear the key to return to the public dataset demo.");
       throw new Error(detail || `API request failed (${response.status}).`);
     }
     if (data === null) throw new Error("The server did not return JSON. Start the FastAPI backend and open its served frontend.");
@@ -178,6 +179,12 @@ function showTransaction(item) {
   summary.append(amount, badge(actionOf(item)));
   const facts = el("dl", "detail-facts");
   const values = { "Transaction ID": idOf(tx), "Recorded at": date(tx.timestamp || tx.created_at), "Card token": tx.card_token, Merchant: tx.merchant_id, Channel: paymentChannels[tx.channel] ? `${tx.channel} — ${paymentChannels[tx.channel]}` : tx.channel, "Merchant category": merchantCategories[tx.mcc] ? `${tx.mcc} — ${merchantCategories[tx.mcc]}` : tx.mcc, "Transaction country": tx.country, "Amount currency": tx.currency, "Device identifier": tx.device_id };
+  if (tx.dataset) Object.assign(values, {
+    "Dataset record": `${tx.dataset.name}, row ${tx.dataset.row}, step ${tx.dataset.step}`,
+    "Original payment type": tx.dataset.type,
+    "Dataset label (not used in scoring)": tx.dataset.is_fraud ? "Fraud" : "Not fraud",
+    "Demo adaptation": tx.dataset.adaptation
+  });
   for (const [key, value] of Object.entries(values)) { const pair = el("div"); pair.append(el("dt", "", key), el("dd", "", display(value))); facts.append(pair); }
   content.replaceChildren(summary, facts, el("p", "help-text", "Country and currency are separate. This demo accepts INR amounts for every country; it performs no currency conversion. Recorded transactions are read-only."), el("h3", "", "Why this decision?"));
   const signals = decision.signals || decision.reasons || [];
@@ -521,7 +528,7 @@ const mobileConnection = el("button", "icon-button", "⚙"); mobileConnection.se
 document.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click", () => button.closest("dialog").close()));
 $("#refresh").addEventListener("click", loadView);
 $("#connection-form").addEventListener("submit", event => { event.preventDefault(); state.key = $("#api-key").value.trim(); $("#connection-dialog").close(); loadView(); });
-$("#clear-key").addEventListener("click", () => { state.key = ""; $("#api-key").value = ""; toast("API key cleared from this tab."); });
+$("#clear-key").addEventListener("click", () => { state.key = ""; $("#api-key").value = ""; toast("Returned to the public PaySim demo."); loadView(); });
 $("#transaction-filter").addEventListener("submit", event => event.preventDefault());
 $("#transaction-search").addEventListener("input", filteredTransactions);
 $("#action-filter").addEventListener("change", filteredTransactions);
@@ -535,8 +542,24 @@ $("#transaction-form").addEventListener("submit", async event => {
 });
 $("#simulation-form").addEventListener("submit", async event => {
   event.preventDefault(); const button = $("button", event.currentTarget), scenario = $("#scenario").value;
+  const connectionKey = state.key;
   await busy(button, async () => {
-    try { const result = await api("/simulate", { method: "POST", body: { scenario } }); const count = result.count ?? result.transactions?.length ?? result.results?.length ?? result.items?.length; toast(`${prettify(scenario)} simulation submitted${count === undefined ? "." : `: ${count} synthetic transactions.`}${result.pending ? ` ${result.pending} awaiting scoring; automatic retry enabled.` : ""}`); await loadView(); }
+    try {
+      if (scenario === "dataset") {
+        for (let index = 0; index < 25; index++) {
+          if (state.key !== connectionKey) throw new Error("Connection changed; replay stopped. Completed records remain saved.");
+          await api("/simulate", { method: "POST", body: { scenario, count: 1 } });
+          button.textContent = `Replaying PaySim ${index + 1}/25…`;
+          $("#simulation-progress").textContent = `Scored ${index + 1} of 25 PaySim records.`;
+          await loadView();
+        }
+        toast("25 PaySim dataset records replayed and scored.");
+      } else {
+        const result = await api("/simulate", { method: "POST", body: { scenario } });
+        toast(`${prettify(scenario)}: ${result.items?.length ?? result.count ?? 0} synthetic transactions submitted.`);
+        await loadView();
+      }
+    }
     catch (error) { toast(error.message, true); }
   });
 });

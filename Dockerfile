@@ -16,6 +16,7 @@ RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.t
 COPY backend ./backend
 COPY services ./services
 COPY frontend ./frontend
+COPY samples ./samples
 ENV FRAUD_DB_PATH=/data/fraud.db
 USER 1000
 EXPOSE 8000

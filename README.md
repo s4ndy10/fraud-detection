@@ -137,7 +137,34 @@ python3 -m venv .venv
 .venv/bin/python -m uvicorn backend.app:app --host 0.0.0.0 --port 8000
 ```
 
-## Loading Real Fraud Detection Datasets
+## Default dashboard: PaySim replay
+
+Open the dashboard and click **Run simulation**. No key is required.
+The app replays 25 rows from a bundled 100-row PaySim excerpt, scoring each
+through the normal transaction pipeline and refreshing the dashboard as it arrives.
+After 100 rows it wraps. Source labels are visible in transaction details.
+This is historical synthetic-dataset replay, not a live payment feed or trained model.
+See [source, license and field adaptations](samples/PAYSIM.md).
+
+The public demo uses `/demo/api/v1` and a separate SQLite database.
+**Connection settings → API key** switches to the customer workspace at
+`/api/v1`. Submit your own tokenized transactions with the form or
+`POST /api/v1/transactions` using `X-API-Key`. Clear the key to return to PaySim.
+Render's generated `FRAUD_API_KEY` protects the customer workspace only;
+keep the existing Render key. This prototype has one service key, not
+per-customer accounts.
+
+The CSV is included in the Docker image: no Kaggle credentials, startup
+download or manual database import is needed. A free Render redeploy clears
+replay history but keeps the bundled CSV. Deploy the latest `main` commit and
+hard-refresh the browser to get the new default. Local verification:
+`python -m pytest -q`.
+
+## Legacy offline dataset importers
+
+The scripts below are experimental and are not used by dashboard replay.
+Their field mappings need review before importing external data; use the
+bundled PaySim replay above for the working demo.
 
 Several popular public datasets can be loaded into this system:
 
@@ -205,4 +232,6 @@ For any custom dataset:
 
 ## Limitations
 
-The IEEE-CIS dataset has USD amounts and US-centric geography. The loader converts amounts to INR (1 USD = 83 INR) and maps non-IN countries. Real fraud detection would require actual currency normalization and region-specific rules.
+The legacy IEEE-CIS importer assumes a currency conversion and geography that
+are not established by the anonymized dataset. Those assumptions are not
+dataset facts. The default dashboard replay does not use that importer.

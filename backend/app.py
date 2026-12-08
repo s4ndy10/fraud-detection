@@ -28,6 +28,8 @@ from .engine import score_transaction
 from .schemas import CaseDecision, RuleInput, SimulationInput, TransactionInput
 from .storage import Store, canonical, digest, utcnow
 from .simulation import payments
+from .dataset import rows as dataset_rows, replay
+from threading import Lock
 
 # Structured logging setup
 log = logging.getLogger("shieldpay")
@@ -37,13 +39,17 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def create_app(db_path=None, api_key=None):
+def create_app(db_path=None, api_key=None, _demo=False):
     store = Store(db_path or os.environ.get("FRAUD_DB_PATH", ROOT / "backend/data/fraud.db"))
     configured_key = api_key if api_key is not None else os.environ.get("FRAUD_API_KEY", "")
+    replay_lock = Lock()
+    demo = None
 
     @asynccontextmanager
     async def lifespan(application):
         store.initialize()
+        if demo is not None:
+            demo.state.store.initialize()
         yield
 
     app = FastAPI(title="Fraud Detection Local Prototype", version="1.0.0", lifespan=lifespan,
@@ -69,9 +75,11 @@ def create_app(db_path=None, api_key=None):
         return {"transaction": json.loads(row["payload"]), "decision": json.loads(row["decision"]),
                 "case_id": row["case_id"], "idempotent": idempotent}
 
-    def submit(body):
+    def submit(body, source=None):
         started = time.perf_counter()
         transaction = body.model_dump(mode="json")
+        if source is not None:
+            transaction["dataset"] = source
         transaction["id"] = transaction["id"] or "txn_" + uuid.uuid4().hex
         fingerprint = digest(transaction)
         transaction["timestamp"] = body.timestamp.isoformat(timespec="microseconds") if body.timestamp else utcnow()
@@ -95,7 +103,7 @@ def create_app(db_path=None, api_key=None):
                 and json.loads(row["payload"])["updated_at"] <= transaction["timestamp"]}
             rules = [json.loads(row["payload"]) for row in db.execute("SELECT payload FROM rules ORDER BY id")]
             fraud_neighbors = len((cards & fraud_cards) - {transaction["card_token"]})
-            risk_target = os.environ.get("RISK_SERVICE_TARGET")
+            risk_target = None if _demo else os.environ.get("RISK_SERVICE_TARGET")
             if risk_target:
                 import grpc
                 from services.risk import remote_score
@@ -128,6 +136,8 @@ def create_app(db_path=None, api_key=None):
 
     @api.post("/transactions", status_code=200)
     def create_transaction(body: TransactionInput):
+        if _demo:
+            raise HTTPException(403, "Use the optional API-key connection to submit your own transactions")
         return submit(body)
 
     @api.get("/transactions")
@@ -258,7 +268,7 @@ def create_app(db_path=None, api_key=None):
 
     @api.get("/graph")
     def graph():
-        graph_url = os.environ.get("GRAPH_SERVICE_URL")
+        graph_url = None if _demo else os.environ.get("GRAPH_SERVICE_URL")
         if graph_url:
             try:
                 response = httpx.get(graph_url.rstrip("/") + "/graph", timeout=3,
@@ -281,6 +291,22 @@ def create_app(db_path=None, api_key=None):
 
     @api.post("/simulate")
     def simulate(body: SimulationInput):
+        if body.scenario == "dataset":
+            with replay_lock:
+                try:
+                    records = dataset_rows()
+                except (OSError, ValueError) as exc:
+                    raise HTTPException(503, "Dataset unavailable; configure FRAUD_DATASET_PATH") from exc
+                items = []
+                for _ in range(body.count):
+                    with store.session() as db:
+                        position = db.execute(
+                            "SELECT count(*) FROM transactions WHERE id LIKE 'paysim_%'").fetchone()[0]
+                    index = position % len(records)
+                    payment, source = replay(records[index], index, position // len(records))
+                    items.append(submit(payment, source))
+                return {"scenario": "dataset", "source": "PaySim", "items": items,
+                        "dataset_rows": len(records)}
         return {"scenario": body.scenario, "items": [submit(payment) for payment in payments(body.scenario)]}
 
     @app.get("/healthz")
@@ -315,6 +341,9 @@ def create_app(db_path=None, api_key=None):
                 f"fraud_outbox_oldest_pending_seconds {backlog['oldest_pending_seconds']}\n")
 
     app.include_router(api)
+    if not _demo:
+        demo = create_app(str(store.path) + ".demo.db", api_key="", _demo=True)
+        app.mount("/demo", demo)
     frontend = ROOT / "frontend"
     if frontend.is_dir():
         app.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")

@@ -792,16 +792,22 @@
               "normal",
               "velocity",
               "high_value",
-              "fraud_ring"
+              "fraud_ring",
+              "dataset"
             ],
-            "title": "Scenario"
+            "title": "Scenario",
+            "default": "dataset"
+          },
+          "count": {
+            "type": "integer",
+            "maximum": 25.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "default": 25
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "scenario"
-        ],
         "title": "SimulationInput"
       },
       "TransactionInput": {

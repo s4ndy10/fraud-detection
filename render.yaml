@@ -1,6 +1,5 @@
 # Free demo: SQLite data is ephemeral and resets on sleep/restart/redeploy.
-# To preserve data between restarts on free tier, use an environment variable
-# or consider a paid plan for persistent storage.
+# The bundled PaySim excerpt survives redeploys; replay history does not.
 services:
   - type: web
     name: shieldpay-fraud
@@ -13,9 +12,9 @@ services:
         value: "8000"
       - key: FRAUD_DB_PATH
         value: /data/fraud.db
-      - key: FRAUD_API_KEY
-        generateValue: true
       - key: PYTHONUNBUFFERED
         value: "1"
-    # Auto-rollback on failed deploy
-    rollbackOnFailure: true
+      - key: FRAUD_API_KEY
+        generateValue: true
+    # Only customer /api/v1 routes require this key.
+    # The default /demo/api/v1 dashboard uses an isolated public database.
